@@ -1,4 +1,4 @@
-# LDPC IEEE 802.11n et RS M-entrelacé
+# LDPC IEEE 802.11n (z=81, n=1944) et RS M-entrelacé
 
 ## Choix du code LDPC — IEEE 802.11n (z=81, n=1944)
 
