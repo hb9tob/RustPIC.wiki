@@ -4,46 +4,75 @@ La chaîne complète, couche par couche.
 
 ---
 
-## 1. Découpage en paquets RS — 191 octets/paquet
+## 1. Découpage en paquets RS
+
+Le payload est découpé en paquets de `rs_k` octets, selon le niveau RS choisi :
+
+| Niveau | RS params   | rs_k (octets/paquet) | Parité (2t) |
+|--------|-------------|----------------------|-------------|
+| L0     | RS(255,239) | 239                  | 16 octets   |
+| L1     | RS(255,191) | 191 (**défaut**)     | 64 octets   |
+| L2     | RS(255,127) | 127                  | 128 octets  |
 
 ```
 payload (N octets)
-  ├── paquet 0 : bytes [0..191]
-  ├── paquet 1 : bytes [191..382]
-  └── paquet P : bytes [P×191 .. fin]  ← zéro-paddé à 191 si trop court
+  ├── paquet 0 : bytes [0..rs_k]
+  ├── paquet 1 : bytes [rs_k..2×rs_k]
+  └── paquet P : bytes [P×rs_k .. fin]  ← zéro-paddé si trop court
 ```
 
-`packet_count = ⌈N / 191⌉` — ce nombre est transmis dans le mode header.
+`packet_count = ⌈N / rs_k⌉` — transmis dans le mode header (12 bits, max 4095 paquets).
 
 ---
 
-## 2. Encodage RS par paquet — 191 → 255 octets
+## 2. Encodage RS par paquet — M-entrelacement
 
-Chaque paquet de 191 octets est encodé en un **codeword RS(255,191)** :
+Chaque paquet est encodé en un **codeword RS(255, rs_k)** de 255 octets.
+
+Les codewords sont traités par **groupes de M** (entrelacement M-voies par octets) :
 
 ```
-[ parity₀…parity₆₃ | info₀…info₁₉₀ ]   (255 octets = 2040 bits)
-         64 octets          191 octets
+flat[b] = codeword[b % M][b / M]   pour b ∈ [0 .. M×255)
 ```
 
-Budget de correction : `2·erreurs + effacements ≤ 64`.
+Un bloc LDPC défaillant touche `⌈k/8⌉` octets consécutifs dans le flux plat, soit au plus
+`⌈k/(8·M)⌉` octets **dans chaque** codeword RS — ce qui reste inférieur à 2t.
+
+M est calculé automatiquement :
+
+```
+M = ⌈ ⌈k/8⌉ / rs_2t ⌉
+```
+
+### Valeurs de M selon le taux LDPC et le niveau RS (z=210)
+
+| Rate | k    | L0 (2t=16) | L1 (2t=64) | L2 (2t=128) |
+|------|------|-----------|-----------|------------|
+| 1/2  | 1260 | M=10      | M=3       | M=2        |
+| 2/3  | 1680 | M=14      | M=4       | M=2        |
+| 3/4  | 1890 | M=15      | M=4       | M=3        |
+| 5/6  | 2100 | M=17      | M=5       | M=3        |
 
 ---
 
-## 3. Découpage en blocs LDPC — k bits/bloc
+## 3. Encodage LDPC — k bits/bloc, n=2520
 
-Le codeword RS de 2040 bits est aplati MSB-first et découpé en **⌈2040/k⌉ blocs LDPC** :
+Le flux plat M×255 octets est converti en bits (MSB en premier) et découpé en
+**`bpg` blocs LDPC** (`bpg = ⌈M×255×8 / k⌉`) :
 
-| Rate LDPC | k (bits info) | Blocs par RS |
-|-----------|---------------|--------------|
-| 1/2       | 126           | 17           |
-| 2/3       | 168           | 13           |
-| 3/4       | 189           | 11           |
-| 5/6       | 210           | 10           |
+| Rate LDPC | k (bits info) | n (bits codeword) | bpg (L1, tous taux) |
+|-----------|---------------|-------------------|---------------------|
+| 1/2       | 1 260         | 2 520             | 5                   |
+| 2/3       | 1 680         | 2 520             | 5                   |
+| 3/4       | 1 890         | 2 520             | 5                   |
+| 5/6       | 2 100         | 2 520             | 5                   |
 
-Chaque bloc de k bits est encodé → **252 bits** (n fixe pour tous les taux).
+*Note : pour L1, les 4 taux donnent bpg=5 car les valeurs de M et k sont choisies de façon cohérente.*
 
-Les blocs LDPC qui n'ont pas convergé au décodage sont transmis au RS comme **effacements**, ce qui maximise l'utilisation du budget de correction.
+Chaque bloc de k bits est encodé → **2520 bits** (n fixe pour tous les taux, z=210).
+
+Les blocs LDPC défaillants sont transmis au RS comme **effacements** via les ensembles d'effacement
+par codeword, calculés depuis la position du bloc dans le flux plat.
 
 ---
 
@@ -63,39 +92,43 @@ Les bits LDPC encodés sont découpés en tranches de `63 × bps` bits, chacune 
 
 ## 5. Multi-super-frames pour les grands payloads
 
-Le nombre maximal de symboles OFDM par super-frame est limité à **1400** (constante `MAX_DATA_SYMS_PER_FRAME`) pour contenir la dérive d'horloge. Au-delà, le payload est découpé en plusieurs super-frames successives.
+Le nombre maximal de symboles OFDM par super-frame est limité à **1400**
+(`MAX_DATA_SYMS_PER_FRAME`) pour contenir la dérive d'horloge. Au-delà, le payload est découpé
+en plusieurs super-frames successives.
 
-Le mode header encode un champ `packet_offset` (13 bits) indiquant le numéro du premier paquet RS de cette super-frame. Le récepteur réassemble les super-frames dans l'ordre.
+Le mode header encode un champ `packet_offset` (**12 bits**, max 4095) indiquant le numéro du
+premier paquet RS de la super-frame. Le récepteur réassemble les super-frames dans l'ordre.
 
-Nombre de paquets par super-frame selon le mode :
+### Nombre de paquets par super-frame (niveau L1)
 
-| Modulation | Rate | Paquets/super-frame | Payload max/super-frame |
-|------------|------|---------------------|-------------------------|
-| BPSK       | 1/2  | 31                  | ~6 KB                   |
-| QPSK       | 3/4  | 125                 | ~24 KB                  |
-| 16-QAM     | 3/4  | 250                 | ~48 KB                  |
-| 64-QAM     | 3/4  | 175                 | ~33 KB                  |
+| Modulation | Rate | M  | bpg | Syms/groupe | Groupes | Paquets | Payload/frame |
+|------------|------|----|-----|-------------|---------|---------|---------------|
+| BPSK       | 1/2  | 3  | 5   | 200         | 7       | 21      | ~4 KB         |
+| QPSK       | 2/3  | 4  | 5   | 100         | 14      | 56      | ~10 KB        |
+| 16-QAM     | 3/4  | 4  | 5   | 50          | 28      | 112     | ~20 KB        |
+| 64-QAM     | 3/4  | 4  | 5   | 34          | 41      | 164     | ~30 KB        |
+| 64-QAM     | 5/6  | 5  | 5   | 34          | 41      | 205     | ~38 KB        |
 
 ---
 
-## Exemple complet : 64-QAM R3/4, payload = 100 000 octets
+## Exemple complet : 64-QAM R3/4 L1, payload = 100 000 octets
 
 ```
-100 000 octets payload
-  └─► 524 paquets RS (dernière paddé à 191)
-        └─► 524 × 11 = 5764 blocs LDPC × 189 bits info → 5764 × 252 = 1 452 528 bits encodés
-              └─► 1 452 528 / 378 = 3842 symboles OFDM de données
-                    └─► 3 super-frames : 175 + 175 + 174 paquets
+100 000 octets payload (L1 → rs_k=191)
+  └─► 524 paquets RS (dernier zéro-paddé)
+        └─► M=4, bpg=5 → groupes de 4 codewords RS + 5 blocs LDPC
+              ceil(524/4) = 131 groupes × 5 blocs = 655 blocs LDPC
+              655 × 2520 = 1 650 600 bits encodés
+              ceil(1 650 600 / 378) = 4 367 symboles OFDM de données
+              → max_pkt=164 → 4 super-frames : 164+164+164+32 paquets
 ```
 
-Chaque super-frame :
+Chaque super-frame (164 paquets) :
 
 ```
-ZC#1 + ZC#2 + header + données + ZC_resync×N + EOT
+2×ZC (preamble) + header + 1367 data syms + 113 resync ZC + EOT
+= 1484 symboles × 288 échantillons / 8000 Hz ≈ 53 s par super-frame
 ```
-
-La durée totale pour 100 KB en 64-QAM R3/4 @ 8 kHz :
-`(3 × (3 + 1276 + 107 + 1)) × 288 ≈ 3.9 s`
 
 ---
 
@@ -107,8 +140,10 @@ La durée totale pour 100 KB en 64-QAM R3/4 @ 8 kHz :
 └──────┴──────┴────────┴─────────┴─────────────┴─────────┴─────┘
 ```
 
-Le re-sync ZC est optionnel (activé via `has_resync`), inséré toutes les 12 trames de données pour les transmissions longues.
+Le re-sync ZC est optionnel (activé via `has_resync`), inséré toutes les 12 trames de données
+pour les transmissions longues.
 
-L'EOT transporte le **CRC-32/IEEE-802.3** du payload original sur les 32 premières sous-porteuses en BPSK.
+L'EOT transporte le **CRC-32/IEEE-802.3** calculé sur le flux `groups×M×rs_k` octets assemblé
+par le récepteur (incluant les paquets de bourrage à zéro).
 
 Voir [[Resync-et-correction-de-derive]] pour le mécanisme de synchronisation continue.
