@@ -1,31 +1,47 @@
-# LDPC z=210 et RS M-entrelacé
+# LDPC IEEE 802.11n et RS M-entrelacé
 
-## Motivation
+## Choix du code LDPC — IEEE 802.11n (z=81, n=1944)
 
-Avec z=21 (n=252, k∈{126…210}), un seul bloc LDPC ne transportait que 126 à 210 bits (16–26 octets).
-Les gros codewords RS(255,191) étaient découpés en 10–17 petits blocs LDPC, ce qui limitait la
-longueur effective du code et donc le gain de codage.
+Les codes QC-LDPC requièrent des décalages (shifts) bien répartis sur [0..z-1] pour garantir
+un bon girth dans le graphe de Tanner. Un code maison avec des shifts limités à [0..15] pour
+z=81 ou z=210 crée de nombreux cycles courts → convergence BP dégradée.
 
-En passant à **z=210** (n=2520, k∈{1260…2100}), on obtient :
+**Solution adoptée : codes IEEE 802.11n-2009, Annexe R, z=81**
 
-- des blocs LDPC ~10× plus longs → meilleur gain de codage, convergence BP plus robuste ;
-- un seul bloc porte 158–263 octets, donc un bloc défaillant peut causer jusqu'à 263 effacements
-  dans un seul codeword RS(255,191) dont la capacité n'est que 64 — problème à résoudre.
+| Paramètre | Valeur |
+|-----------|--------|
+| z (circulant) | 81 |
+| n_b (colonnes protographe) | 24 |
+| n (longueur codeword) | 1944 |
+| Shifts | PEG-optimisés, spans [0..80] |
+
+Les 4 taux partagent le même n=1944, seul k varie :
+
+| Rate | k (bits info) | m (bits parité) | n    |
+|------|---------------|-----------------|------|
+| 1/2  | 972           | 972             | 1944 |
+| 2/3  | 1 296         | 648             | 1944 |
+| 3/4  | 1 458         | 486             | 1944 |
+| 5/6  | 1 620         | 324             | 1944 |
+
+**Gain mesuré par rapport aux codes maison z=21 : +3 dB** (100% CRC OK à 18 dB au lieu de 21 dB,
+64-QAM R3/4, 100 KB, ±10 ppm).
 
 ---
 
 ## Solution : entrelacement M-voies des codewords RS
 
-Au lieu de traiter les codewords RS un par un, on les traite par **groupes de M** en entrelacant
-leurs octets :
+Avec k=972..1620, un bloc LDPC défaillant cause 122..203 octets d'effacements consécutifs dans
+le flux plat. La capacité RS_2T (16..128 octets selon le niveau) serait dépassée.
+
+On traite les codewords RS par **groupes de M** en entrelacant leurs octets :
 
 ```
 flat[b] = codeword[b % M][b / M]   pour b ∈ [0 .. M×RS_N)
 ```
 
-Un bloc LDPC défaillant en position `offset` dans le groupe touche les octets
-`[offset×k/8 .. (offset+1)×k/8]` du flux plat, qui se répartissent sur **M codewords** à raison
-de `⌈k/(8M)⌉` octets chacun.
+Un bloc LDPC défaillant touche `⌈k/8⌉` octets consécutifs dans le flux plat, répartis sur
+**M codewords** à raison de `⌈k/(8M)⌉` octets chacun.
 
 La contrainte de correction est satisfaite si :
 
@@ -41,23 +57,6 @@ M = ⌈ ⌈k/8⌉ / RS_2T ⌉
 
 ---
 
-## Performance de l'RREF à z=210
-
-La construction du code nécessite une réduction de Gauss-Jordan sur une matrice H de taille
-m×n = 1260×2520 bits. En stockage 1 bit/octet, cela représente ~4 milliards d'opérations XOR
-par octet (trop lent pour des constructions fréquentes).
-
-**Optimisation : lignes packées en mots u64**
-
-```
-mots par ligne = ⌈2520/64⌉ = 40 mots u64
-opérations u64 par RREF ≈ 40 × 1260 × 1260/2 ≈ 63 M XOR 64 bits ≈ 16 ms
-```
-
-Chaque ligne XOR traite 64 bits en une opération — gain ~64× par rapport au stockage bit-par-octet.
-
----
-
 ## Calcul de bpg (blocs LDPC par groupe RS)
 
 ```
@@ -67,20 +66,34 @@ bpg = ⌈M × RS_N × 8 / k⌉
 Le groupe RS (M codewords × RS_N=255 octets = M×2040 bits) est découpé en `bpg` blocs LDPC de k bits.
 Le dernier bloc peut être partiellement rempli (zéros de bourrage).
 
-### Valeurs pour RS L1 (RS_N=255, RS_2T=64)
+### Valeurs pour RS L1 (RS_N=255, RS_2T=64) avec 802.11n
 
 | Rate | k    | M | bpg | Bits utiles | Bits LDPC | Overhead |
 |------|------|---|-----|-------------|-----------|---------|
-| 1/2  | 1260 | 3 | 5   | 6 120       | 6 300     | 2.9 %   |
-| 2/3  | 1680 | 4 | 5   | 8 160       | 8 400     | 2.9 %   |
-| 3/4  | 1890 | 4 | 5   | 8 160       | 9 450     | 15.8 %  |
-| 5/6  | 2100 | 5 | 5   | 10 200      | 10 500    | 2.9 %   |
+| 1/2  | 972  | 2 | 5   | 4 080       | 4 860     | 19.1 %  |
+| 2/3  | 1296 | 3 | 5   | 6 120       | 6 480     | 5.9 %   |
+| 3/4  | 1458 | 3 | 5   | 6 120       | 7 290     | 19.1 %  |
+| 5/6  | 1620 | 4 | 6   | 8 160       | 9 720     | 19.1 %  |
+
+---
+
+## Performance du décodeur RREF
+
+La construction du code (RREF pour isoler les bits systématiques) nécessite une réduction
+de Gauss-Jordan sur une matrice H de taille m×n bits.
+
+**Optimisation : lignes packées en mots u64**
+
+```
+mots par ligne = ⌈1944/64⌉ = 31 mots u64
+opérations u64 par RREF (R1/2) ≈ 31 × 972 × 972/2 ≈ 14.6 M XOR 64 bits ≈ 4 ms
+```
 
 ---
 
 ## Mode header — champ rs_level
 
-Les bits 5-6 du mode header (anciennement MSBs du packet_count) encodent le niveau RS :
+Les bits 5-6 du mode header encodent le niveau RS :
 
 ```
 bits 0-2 : modulation  (3 bits)
@@ -92,9 +105,6 @@ bits 20-31: packet_offset     (12 bits, max 4095)
 bits 32-47: CRC-16/CCITT
 bits 48-71: diversité (bits 0-23 répétés)
 ```
-
-La réduction du champ packet_count de 13 à 12 bits limite le nombre de paquets à 4095, soit
-environ 760 KB en L1 (rs_k=191) — suffisant pour les images cibles.
 
 ---
 

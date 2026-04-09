@@ -44,32 +44,30 @@ M est calculé automatiquement :
 M = ⌈ ⌈k/8⌉ / rs_2t ⌉
 ```
 
-### Valeurs de M selon le taux LDPC et le niveau RS (z=210)
+### Valeurs de M selon le taux LDPC et le niveau RS (IEEE 802.11n, z=81)
 
 | Rate | k    | L0 (2t=16) | L1 (2t=64) | L2 (2t=128) |
 |------|------|-----------|-----------|------------|
-| 1/2  | 1260 | M=10      | M=3       | M=2        |
-| 2/3  | 1680 | M=14      | M=4       | M=2        |
-| 3/4  | 1890 | M=15      | M=4       | M=3        |
-| 5/6  | 2100 | M=17      | M=5       | M=3        |
+| 1/2  | 972  | M=7       | M=2       | M=1        |
+| 2/3  | 1296 | M=9       | M=3       | M=2        |
+| 3/4  | 1458 | M=10      | M=3       | M=2        |
+| 5/6  | 1620 | M=11      | M=4       | M=2        |
 
 ---
 
-## 3. Encodage LDPC — k bits/bloc, n=2520
+## 3. Encodage LDPC — k bits/bloc, n=1944 (IEEE 802.11n)
 
 Le flux plat M×255 octets est converti en bits (MSB en premier) et découpé en
 **`bpg` blocs LDPC** (`bpg = ⌈M×255×8 / k⌉`) :
 
-| Rate LDPC | k (bits info) | n (bits codeword) | bpg (L1, tous taux) |
-|-----------|---------------|-------------------|---------------------|
-| 1/2       | 1 260         | 2 520             | 5                   |
-| 2/3       | 1 680         | 2 520             | 5                   |
-| 3/4       | 1 890         | 2 520             | 5                   |
-| 5/6       | 2 100         | 2 520             | 5                   |
+| Rate LDPC | k (bits info) | n (bits codeword) | bpg (L1) |
+|-----------|---------------|-------------------|----------|
+| 1/2       | 972           | 1 944             | 5        |
+| 2/3       | 1 296         | 1 944             | 5        |
+| 3/4       | 1 458         | 1 944             | 5        |
+| 5/6       | 1 620         | 1 944             | 6        |
 
-*Note : pour L1, les 4 taux donnent bpg=5 car les valeurs de M et k sont choisies de façon cohérente.*
-
-Chaque bloc de k bits est encodé → **2520 bits** (n fixe pour tous les taux, z=210).
+Chaque bloc de k bits est encodé → **1944 bits** (n fixe pour tous les taux, z=81).
 
 Les blocs LDPC défaillants sont transmis au RS comme **effacements** via les ensembles d'effacement
 par codeword, calculés depuis la position du bloc dans le flux plat.
@@ -86,7 +84,7 @@ Les bits LDPC encodés sont découpés en tranches de `63 × bps` bits, chacune 
 | QPSK       | 2   | 126               | ~7 dB           |
 | 16-QAM     | 4   | 252               | ~12 dB          |
 | 32-QAM     | 5   | 315               | ~15 dB          |
-| 64-QAM     | 6   | 378               | ~21 dB          |
+| 64-QAM     | 6   | 378               | ~18 dB          |
 
 ---
 
@@ -103,11 +101,11 @@ premier paquet RS de la super-frame. Le récepteur réassemble les super-frames 
 
 | Modulation | Rate | M  | bpg | Syms/groupe | Groupes | Paquets | Payload/frame |
 |------------|------|----|-----|-------------|---------|---------|---------------|
-| BPSK       | 1/2  | 3  | 5   | 200         | 7       | 21      | ~4 KB         |
-| QPSK       | 2/3  | 4  | 5   | 100         | 14      | 56      | ~10 KB        |
-| 16-QAM     | 3/4  | 4  | 5   | 50          | 28      | 112     | ~20 KB        |
-| 64-QAM     | 3/4  | 4  | 5   | 34          | 41      | 164     | ~30 KB        |
-| 64-QAM     | 5/6  | 5  | 5   | 34          | 41      | 205     | ~38 KB        |
+| BPSK       | 1/2  | 2  | 5   | 155         | 9       | 18      | ~3.4 KB       |
+| QPSK       | 2/3  | 3  | 5   | 78          | 17      | 51      | ~9.7 KB       |
+| 16-QAM     | 3/4  | 3  | 5   | 39          | 35      | 105     | ~20 KB        |
+| 64-QAM     | 3/4  | 3  | 5   | 26          | 53      | 159     | ~30 KB        |
+| 64-QAM     | 5/6  | 4  | 6   | 31          | 45      | 180     | ~34 KB        |
 
 ---
 
@@ -116,18 +114,11 @@ premier paquet RS de la super-frame. Le récepteur réassemble les super-frames 
 ```
 100 000 octets payload (L1 → rs_k=191)
   └─► 524 paquets RS (dernier zéro-paddé)
-        └─► M=4, bpg=5 → groupes de 4 codewords RS + 5 blocs LDPC
-              ceil(524/4) = 131 groupes × 5 blocs = 655 blocs LDPC
-              655 × 2520 = 1 650 600 bits encodés
-              ceil(1 650 600 / 378) = 4 367 symboles OFDM de données
-              → max_pkt=164 → 4 super-frames : 164+164+164+32 paquets
-```
-
-Chaque super-frame (164 paquets) :
-
-```
-2×ZC (preamble) + header + 1367 data syms + 113 resync ZC + EOT
-= 1484 symboles × 288 échantillons / 8000 Hz ≈ 53 s par super-frame
+        └─► M=3, bpg=5 → groupes de 3 codewords RS + 5 blocs LDPC
+              ceil(524/3) = 175 groupes × 5 blocs = 875 blocs LDPC
+              875 × 1944 = 1 701 000 bits encodés
+              ceil(1 701 000 / 378) = 4 500 symboles OFDM de données
+              → max_pkt=159 → 4 super-frames : 159+159+159+47 paquets
 ```
 
 ---
