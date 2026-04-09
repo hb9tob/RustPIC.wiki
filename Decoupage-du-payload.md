@@ -8,11 +8,11 @@ La chaîne complète, couche par couche.
 
 Le payload est découpé en paquets de `rs_k` octets, selon le niveau RS choisi :
 
-| Niveau | RS params   | rs_k (octets/paquet) | Parité (2t) |
-|--------|-------------|----------------------|-------------|
-| L0     | RS(255,239) | 239                  | 16 octets   |
-| L1     | RS(255,191) | 191 (**défaut**)     | 64 octets   |
-| L2     | RS(255,127) | 127                  | 128 octets  |
+| Niveau | RS params   | rs_k (octets/paquet) | Parité (2t) | Taille max (4095 paquets) |
+|--------|-------------|----------------------|-------------|--------------------------|
+| L0     | RS(255,239) | 239                  | 16 octets   | ~956 KB                  |
+| L1     | RS(255,191) | 191 (**défaut**)     | 64 octets   | ~764 KB                  |
+| L2     | RS(255,127) | 127                  | 128 octets  | ~508 KB                  |
 
 ```
 payload (N octets)
@@ -48,10 +48,10 @@ M = ⌈ ⌈k/8⌉ / rs_2t ⌉
 
 | Rate | k    | L0 (2t=16) | L1 (2t=64) | L2 (2t=128) |
 |------|------|-----------|-----------|------------|
-| 1/2  | 972  | M=7       | M=2       | M=1        |
-| 2/3  | 1296 | M=9       | M=3       | M=2        |
-| 3/4  | 1458 | M=10      | M=3       | M=2        |
-| 5/6  | 1620 | M=11      | M=4       | M=2        |
+| 1/2  | 972  | M=8       | M=2       | M=1        |
+| 2/3  | 1296 | M=11      | M=3       | M=2        |
+| 3/4  | 1458 | M=12      | M=3       | M=2        |
+| 5/6  | 1620 | M=13      | M=4       | M=2        |
 
 ---
 
@@ -60,21 +60,58 @@ M = ⌈ ⌈k/8⌉ / rs_2t ⌉
 Le flux plat M×255 octets est converti en bits (MSB en premier) et découpé en
 **`bpg` blocs LDPC** (`bpg = ⌈M×255×8 / k⌉`) :
 
-| Rate LDPC | k (bits info) | n (bits codeword) | bpg (L1) |
-|-----------|---------------|-------------------|----------|
-| 1/2       | 972           | 1 944             | 5        |
-| 2/3       | 1 296         | 1 944             | 5        |
-| 3/4       | 1 458         | 1 944             | 5        |
-| 5/6       | 1 620         | 1 944             | 6        |
+### bpg par niveau RS
+
+| Rate | k    | L0  | L1  | L2  |
+|------|------|-----|-----|-----|
+| 1/2  | 972  | 17  | 5   | 3   |
+| 2/3  | 1296 | 18  | 5   | 4   |
+| 3/4  | 1458 | 17  | 5   | 3   |
+| 5/6  | 1620 | 17  | 6   | 3   |
 
 Chaque bloc de k bits est encodé → **1944 bits** (n fixe pour tous les taux, z=81).
 
-Les blocs LDPC défaillants sont transmis au RS comme **effacements** via les ensembles d'effacement
-par codeword, calculés depuis la position du bloc dans le flux plat.
+---
+
+## 4. Tolérance aux effacements LDPC
+
+Pour chaque groupe de bpg blocs LDPC, **1 bloc peut être déclaré défaillant** et le RS
+récupère malgré tout, pour tous les niveaux et taux.
+
+Le paramètre M est précisément dimensionné pour cela :
+
+```
+⌈k / (8×M)⌉ ≤ RS_2T   ←  nombre d'octets d'effacement par codeword RS pour 1 bloc perdu
+```
+
+### Détail de la marge d'effacement par configuration
+
+| Niveau | Rate | M | bpg | Effacements/bloc/cw | Capacité RS (2t) | Marge |
+|--------|------|---|-----|---------------------|------------------|-------|
+| L0     | R1/2 | 8 | 17  | 16 octets           | 16               | 0     |
+| L0     | R2/3 |11 | 18  | 15 octets           | 16               | 1     |
+| L0     | R3/4 |12 | 17  | 16 octets           | 16               | 0     |
+| L0     | R5/6 |13 | 17  | 16 octets           | 16               | 0     |
+| L1     | R1/2 | 2 | 5   | 61 octets           | 64               | 3     |
+| L1     | R2/3 | 3 | 5   | 54 octets           | 64               | 10    |
+| L1     | R3/4 | 3 | 5   | 61 octets           | 64               | 3     |
+| L1     | R5/6 | 4 | 6   | 51 octets           | 64               | 13    |
+| L2     | R1/2 | 1 | 3   | 122 octets          | 128              | 6     |
+| L2     | R2/3 | 2 | 4   | 81 octets           | 128              | 47    |
+| L2     | R3/4 | 2 | 3   | 92 octets           | 128              | 36    |
+| L2     | R5/6 | 2 | 3   | 102 octets          | 128              | 26    |
+
+La **marge** résiduelle (capacité RS non consommée par les effacements) absorbe des erreurs RS
+supplémentaires (bits faux dans un bloc LDPC "OK" mais non corrigé à 100%).
+
+Résumé :
+- **L0** : marge quasi-nulle → fiabilité maximale uniquement si LDPC converge
+- **L1** : marge modérée (3–13 octets) → protection contre la plupart des cas
+- **L2** : grande marge (6–47 octets) → tolère à la fois des blocs perdus **et** des erreurs résiduelles
 
 ---
 
-## 4. Modulation OFDM — 63 sous-porteuses de données
+## 5. Modulation OFDM — 63 sous-porteuses de données
 
 Les bits LDPC encodés sont découpés en tranches de `63 × bps` bits, chacune formant un symbole OFDM :
 
@@ -88,7 +125,34 @@ Les bits LDPC encodés sont découpés en tranches de `63 × bps` bits, chacune 
 
 ---
 
-## 5. Multi-super-frames pour les grands payloads
+## 6. Débit utile — synthèse par niveau RS
+
+Débit asymptotique (grands payloads) en octets/s de payload :
+
+| Modulation | Rate | L0       | L1       | L2      |
+|------------|------|----------|----------|---------|
+| BPSK       | R1/2 | ~101 B/s | ~68 B/s  | ~38 B/s |
+| QPSK       | R2/3 | ~263 B/s | ~204 B/s | ~114 B/s|
+| 16-QAM     | R3/4 | ~604 B/s | ~408 B/s | ~294 B/s|
+| 32-QAM     | R3/4 | ~759 B/s | ~513 B/s | ~371 B/s|
+| 64-QAM     | R3/4 | ~905 B/s | ~612 B/s | ~441 B/s|
+| 64-QAM     | R5/6 | ~981 B/s | ~685 B/s | ~441 B/s|
+
+Temps de transmission d'une image 100 KB :
+
+| Modulation | Rate | L0        | L1        | L2        |
+|------------|------|-----------|-----------|-----------|
+| BPSK       | R1/2 | ~16.5 min | ~24 min   | ~44 min   |
+| QPSK       | R2/3 | ~6.3 min  | ~8.2 min  | ~14.6 min |
+| 16-QAM     | R3/4 | ~2.8 min  | ~4.1 min  | ~5.7 min  |
+| 64-QAM     | R3/4 | ~1.8 min  | ~2.7 min  | ~3.8 min  |
+| 64-QAM     | R5/6 | ~1.7 min  | ~2.4 min  | ~3.8 min  |
+
+*Formule : débit = M×rs_k×8 bits / (⌈bpg×n / (bps×63)⌉ × 288/8000 s)*
+
+---
+
+## 7. Multi-super-frames pour les grands payloads
 
 Le nombre maximal de symboles OFDM par super-frame est limité à **1400**
 (`MAX_DATA_SYMS_PER_FRAME`) pour contenir la dérive d'horloge. Au-delà, le payload est découpé

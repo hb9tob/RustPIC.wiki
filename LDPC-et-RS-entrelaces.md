@@ -66,14 +66,53 @@ bpg = ⌈M × RS_N × 8 / k⌉
 Le groupe RS (M codewords × RS_N=255 octets = M×2040 bits) est découpé en `bpg` blocs LDPC de k bits.
 Le dernier bloc peut être partiellement rempli (zéros de bourrage).
 
-### Valeurs pour RS L1 (RS_N=255, RS_2T=64) avec 802.11n
+### bpg pour tous les niveaux RS
 
-| Rate | k    | M | bpg | Bits utiles | Bits LDPC | Overhead |
-|------|------|---|-----|-------------|-----------|---------|
-| 1/2  | 972  | 2 | 5   | 4 080       | 4 860     | 19.1 %  |
-| 2/3  | 1296 | 3 | 5   | 6 120       | 6 480     | 5.9 %   |
-| 3/4  | 1458 | 3 | 5   | 6 120       | 7 290     | 19.1 %  |
-| 5/6  | 1620 | 4 | 6   | 8 160       | 9 720     | 19.1 %  |
+| Niveau | Rate | k    | M  | bpg | Bits utiles (M×rs_k×8) | Bits LDPC (bpg×n) |
+|--------|------|------|----|-----|------------------------|-------------------|
+| L0     | 1/2  | 972  | 8  | 17  | 19 120                 | 33 048            |
+| L0     | 2/3  | 1296 | 11 | 18  | 21 032                 | 34 992            |
+| L0     | 3/4  | 1458 | 12 | 17  | 22 944                 | 33 048            |
+| L0     | 5/6  | 1620 | 13 | 17  | 24 856                 | 33 048            |
+| L1     | 1/2  | 972  | 2  | 5   | 3 056                  | 9 720             |
+| L1     | 2/3  | 1296 | 3  | 5   | 4 584                  | 9 720             |
+| L1     | 3/4  | 1458 | 3  | 5   | 4 584                  | 9 720             |
+| L1     | 5/6  | 1620 | 4  | 6   | 6 112                  | 11 664            |
+| L2     | 1/2  | 972  | 1  | 3   | 1 016                  | 5 832             |
+| L2     | 2/3  | 1296 | 2  | 4   | 2 032                  | 7 776             |
+| L2     | 3/4  | 1458 | 2  | 3   | 2 032                  | 5 832             |
+| L2     | 5/6  | 1620 | 2  | 3   | 2 032                  | 5 832             |
+
+---
+
+## Tolérance aux effacements LDPC
+
+M est dimensionné pour garantir la correction d'**exactement 1 bloc LDPC défaillant par groupe RS**,
+quelle que soit la configuration :
+
+```
+max_blocs_perdus = ⌊RS_2T / ⌈k/(8M)⌉⌋ = 1   pour toutes les combinaisons
+```
+
+La **marge** résiduelle (`RS_2T − ⌈k/(8M)⌉`) absorbe des erreurs RS supplémentaires
+(octets faux dans des blocs LDPC "déclarés OK" mais entachés d'erreurs résiduelles).
+
+| Niveau | Rate | Effacements/bloc perdu/cw | RS_2T | Marge |
+|--------|------|--------------------------|-------|-------|
+| L0     | R1/2 | 16                       | 16    | 0     |
+| L0     | R2/3 | 15                       | 16    | 1     |
+| L0     | R3/4 | 16                       | 16    | 0     |
+| L0     | R5/6 | 16                       | 16    | 0     |
+| L1     | R1/2 | 61                       | 64    | 3     |
+| L1     | R2/3 | 54                       | 64    | 10    |
+| L1     | R3/4 | 61                       | 64    | 3     |
+| L1     | R5/6 | 51                       | 64    | 13    |
+| L2     | R1/2 | 122                      | 128   | 6     |
+| L2     | R2/3 | 81                       | 128   | 47    |
+| L2     | R3/4 | 92                       | 128   | 36    |
+| L2     | R5/6 | 102                      | 128   | 26    |
+
+Fraction de blocs récupérables par groupe : **1/bpg** = 20 % (bpg=5) ou 5,9 % (bpg=17 pour L0).
 
 ---
 
