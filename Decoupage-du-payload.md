@@ -51,31 +51,51 @@ Les blocs LDPC qui n'ont pas convergé au décodage sont transmis au RS comme **
 
 Les bits LDPC encodés sont découpés en tranches de `63 × bps` bits, chacune formant un symbole OFDM :
 
-| Modulation | bps | Bits/symbole OFDM |
-|------------|-----|-------------------|
-| BPSK       | 1   | 63                |
-| QPSK       | 2   | 126               |
-| 16-QAM     | 4   | 252               |
+| Modulation | bps | Bits/symbole OFDM | SNR min typique |
+|------------|-----|-------------------|-----------------|
+| BPSK       | 1   | 63                | ~4 dB           |
+| QPSK       | 2   | 126               | ~7 dB           |
+| 16-QAM     | 4   | 252               | ~12 dB          |
+| 32-QAM     | 5   | 315               | ~15 dB          |
+| 64-QAM     | 6   | 378               | ~21 dB          |
 
 ---
 
-## Exemple complet : BPSK R1/2, payload = 191 octets
+## 5. Multi-super-frames pour les grands payloads
+
+Le nombre maximal de symboles OFDM par super-frame est limité à **1400** (constante `MAX_DATA_SYMS_PER_FRAME`) pour contenir la dérive d'horloge. Au-delà, le payload est découpé en plusieurs super-frames successives.
+
+Le mode header encode un champ `packet_offset` (13 bits) indiquant le numéro du premier paquet RS de cette super-frame. Le récepteur réassemble les super-frames dans l'ordre.
+
+Nombre de paquets par super-frame selon le mode :
+
+| Modulation | Rate | Paquets/super-frame | Payload max/super-frame |
+|------------|------|---------------------|-------------------------|
+| BPSK       | 1/2  | 31                  | ~6 KB                   |
+| QPSK       | 3/4  | 125                 | ~24 KB                  |
+| 16-QAM     | 3/4  | 250                 | ~48 KB                  |
+| 64-QAM     | 3/4  | 175                 | ~33 KB                  |
+
+---
+
+## Exemple complet : 64-QAM R3/4, payload = 100 000 octets
 
 ```
-191 octets payload
-  └─► 1 paquet RS
-        └─► 255 octets RS codeword = 2040 bits
-              └─► 17 blocs LDPC × 126 bits info → 17 × 252 = 4284 bits encodés
-                    └─► ⌈4284/63⌉ = 68 symboles OFDM de données
+100 000 octets payload
+  └─► 524 paquets RS (dernière paddé à 191)
+        └─► 524 × 11 = 5764 blocs LDPC × 189 bits info → 5764 × 252 = 1 452 528 bits encodés
+              └─► 1 452 528 / 378 = 3842 symboles OFDM de données
+                    └─► 3 super-frames : 175 + 175 + 174 paquets
 ```
 
-Frame complète :
+Chaque super-frame :
 
 ```
-ZC#1 + ZC#2 + header + 68×data + EOT  =  72 symboles × 288 échantillons
-                                        =  20 736 échantillons
-                                        ≈  2.6 secondes @ 8 kHz
+ZC#1 + ZC#2 + header + données + ZC_resync×N + EOT
 ```
+
+La durée totale pour 100 KB en 64-QAM R3/4 @ 8 kHz :
+`(3 × (3 + 1276 + 107 + 1)) × 288 ≈ 3.9 s`
 
 ---
 
@@ -90,3 +110,5 @@ ZC#1 + ZC#2 + header + 68×data + EOT  =  72 symboles × 288 échantillons
 Le re-sync ZC est optionnel (activé via `has_resync`), inséré toutes les 12 trames de données pour les transmissions longues.
 
 L'EOT transporte le **CRC-32/IEEE-802.3** du payload original sur les 32 premières sous-porteuses en BPSK.
+
+Voir [[Resync-et-correction-de-derive]] pour le mécanisme de synchronisation continue.
